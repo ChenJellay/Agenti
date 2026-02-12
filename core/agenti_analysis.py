@@ -1,9 +1,9 @@
 """
 LLM-powered drift analysis agent.
 
-Uses Anthropic Claude to perform root cause analysis on detected drift,
-classify severity, assess business impact, and recommend remediation actions.
-Maintains a file-backed knowledge base of historical cases.
+Supports Anthropic Claude (cloud) and MLX-LM (local) for root cause analysis
+on detected drift. Classifies severity, assesses business impact, and recommends
+remediation actions. Maintains a file-backed knowledge base of historical cases.
 """
 
 import json
@@ -12,20 +12,35 @@ import os
 from datetime import datetime
 from typing import Dict, List, Optional
 
+from core.llm_providers import LLMProvider, create_llm_provider
+
 logger = logging.getLogger("agenti.analysis")
 
 
 class DriftAnalysisAgent:
     """LLM agent for drift root-cause analysis and remediation planning."""
 
-    def __init__(self, api_key: str, knowledge_base_path: str,
-                 model: str = "claude-sonnet-4-20250514", max_tokens: int = 4000):
-        # Defer import so the rest of the codebase doesn't crash
-        # when anthropic is not installed (e.g. during unit tests).
-        self._api_key = api_key
-        self._model = model
+    def __init__(
+        self,
+        knowledge_base_path: str,
+        llm_provider: Optional[LLMProvider] = None,
+        api_key: str = "",
+        model: str = "claude-sonnet-4-20250514",
+        max_tokens: int = 4000,
+        provider: str = "anthropic",
+        model_path: str = "mlx-community/Qwen2-7B-Instruct-4bit",
+    ):
+        if llm_provider is not None:
+            self._provider = llm_provider
+        else:
+            self._provider = create_llm_provider(
+                provider=provider,
+                api_key=api_key,
+                model=model,
+                model_path=model_path,
+                max_tokens=max_tokens,
+            )
         self._max_tokens = max_tokens
-        self._client = None  # lazy
 
         self.knowledge_base_path = knowledge_base_path
         self.knowledge_base = self._load_knowledge_base(knowledge_base_path)
@@ -43,7 +58,8 @@ class DriftAnalysisAgent:
             root_cause, drift_classification, severity,
             business_impact, recommended_actions, monitoring_recommendations
         """
-        similar_cases = self._retrieve_similar_cases(drift_report)
+        data_drift = drift_report.get("data_drift", drift_report)
+        similar_cases = self._retrieve_similar_cases(data_drift)
 
         prompt = self._construct_analysis_prompt(
             drift_report, model_metrics, context, similar_cases
@@ -53,7 +69,7 @@ class DriftAnalysisAgent:
         analysis = self._parse_analysis(response_text)
 
         # Persist for future retrieval
-        self._update_knowledge_base(drift_report, analysis)
+        self._update_knowledge_base(data_drift, analysis)
 
         return analysis
 
@@ -61,46 +77,17 @@ class DriftAnalysisAgent:
     # LLM interaction
     # ------------------------------------------------------------------
 
-    def _get_client(self):
-        """Lazy-init the Anthropic client."""
-        if self._client is None:
-            try:
-                from anthropic import Anthropic
-            except ImportError:
-                raise RuntimeError(
-                    "The 'anthropic' package is required for LLM analysis. "
-                    "Install it with: pip install anthropic"
-                )
-            if not self._api_key:
-                raise ValueError(
-                    "No Anthropic API key provided. Set ANTHROPIC_API_KEY "
-                    "or pass api_key to DriftAnalysisAgent."
-                )
-            self._client = Anthropic(api_key=self._api_key)
-        return self._client
-
-    def _call_llm(self, prompt: str) -> str:
-        """Call Claude and return the response text. Handles errors."""
-        client = self._get_client()
-
+    def _call_llm(self, user_prompt: str) -> str:
+        """Call the configured LLM provider and return the response text."""
         try:
-            response = client.messages.create(
-                model=self._model,
+            return self._provider.generate(
+                system_prompt=self._get_system_prompt(),
+                user_prompt=user_prompt,
                 max_tokens=self._max_tokens,
-                system=self._get_system_prompt(),
-                messages=[{"role": "user", "content": prompt}],
             )
         except Exception as exc:
-            logger.error("Anthropic API call failed: %s", exc)
+            logger.error("LLM call failed: %s", exc)
             raise RuntimeError(f"LLM analysis failed: {exc}") from exc
-
-        # Safely extract text
-        if not response.content:
-            logger.warning("LLM returned empty content")
-            return ""
-
-        block = response.content[0]
-        return getattr(block, "text", str(block))
 
     @staticmethod
     def _get_system_prompt() -> str:

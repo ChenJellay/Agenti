@@ -32,11 +32,19 @@ class DriftManagementOrchestrator:
             ),
         )
 
+        provider = config.get("llm_provider", "anthropic")
+        max_tokens = (
+            config.get("mlx_max_tokens", 4000)
+            if provider == "mlx"
+            else config.get("anthropic_max_tokens", 4000)
+        )
         self.analysis_agent = DriftAnalysisAgent(
-            api_key=config.get("anthropic_api_key", ""),
             knowledge_base_path=config.get("knowledge_base_path", ""),
+            provider=provider,
+            api_key=config.get("anthropic_api_key", ""),
             model=config.get("anthropic_model", "claude-sonnet-4-20250514"),
-            max_tokens=config.get("anthropic_max_tokens", 4000),
+            max_tokens=max_tokens,
+            model_path=config.get("mlx_model_path", "mlx-community/Qwen2-7B-Instruct-4bit"),
         )
 
         self.remediation_agent = RemediationAgent(
