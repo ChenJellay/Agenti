@@ -45,10 +45,17 @@ DEFAULTS = {
     "approval_queue_dir": "data/approval_queue",
     "metrics_db_path": "data/metrics.json",
 
-    # Anthropic
+    # LLM provider: "anthropic" or "mlx"
+    "llm_provider": "anthropic",
+
+    # Anthropic (when llm_provider == "anthropic")
     "anthropic_api_key": "",
     "anthropic_model": "claude-sonnet-4-20250514",
     "anthropic_max_tokens": 4000,
+
+    # MLX-LM (when llm_provider == "mlx")
+    "mlx_model_path": "mlx-community/Qwen2-7B-Instruct-4bit",
+    "mlx_max_tokens": 4000,
 }
 
 
